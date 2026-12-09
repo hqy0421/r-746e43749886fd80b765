@@ -59,6 +59,36 @@ export function fitCrop(sourceWidth, sourceHeight, frameWidth, frameHeight) {
   };
 }
 
+const focusSlack = 1e-6;
+const densitySlack = 1e-3;
+
+export function focusCrop(sourceWidth, sourceHeight, frameWidth, frameHeight, focus) {
+  const crop = fitCrop(sourceWidth, sourceHeight, frameWidth, frameHeight);
+  if (!focus) return crop;
+  const left = focus.u * sourceWidth;
+  const top = focus.v * sourceHeight;
+  const right = left + focus.w * sourceWidth;
+  const bottom = top + focus.h * sourceHeight;
+  if (right - left > crop.w + focusSlack || bottom - top > crop.h + focusSlack) {
+    return null;
+  }
+  return {
+    x: Math.min(Math.max(crop.x, right - crop.w), left),
+    y: Math.min(Math.max(crop.y, bottom - crop.h), top),
+    w: crop.w,
+    h: crop.h
+  };
+}
+
+export function landingCrop(sourceWidth, sourceHeight, backing, focus) {
+  const crop = focusCrop(sourceWidth, sourceHeight, backing.width, backing.height, focus);
+  if (!crop) return null;
+  if (crop.w + densitySlack < backing.width || crop.h + densitySlack < backing.height) {
+    return null;
+  }
+  return crop;
+}
+
 export function backingSize(slot, density) {
   return {
     width: Math.max(1, Math.round(slot.w * density)),

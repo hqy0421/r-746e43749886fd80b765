@@ -1,4 +1,4 @@
-import { layoutSlots } from './layout.mjs';
+import { backingSize, layoutSlots } from './layout.mjs';
 
 export const spreads = {
   feature: '封面与副图',
@@ -73,6 +73,7 @@ export function createPlan(raw, catalog, viewport, density, run) {
     return {
       ...slot,
       asset,
+      backing: backingSize(slot, scale),
       target: Math.ceil(slot.w * scale),
       ticket: { run, slot: slot.key, line: settings.line }
     };

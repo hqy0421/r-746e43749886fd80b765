@@ -5,9 +5,27 @@ import { renderMap } from '../imaging/raster.mjs';
 import { encodePng } from '../imaging/png.mjs';
 
 const scenes = [
-  { id: 'estuary', name: '潮汐河口', ratio: [8, 5], accent: '#39776f' },
-  { id: 'mesa', name: '沉积台地', ratio: [3, 2], accent: '#ab6c4c' },
-  { id: 'glacier', name: '冰川谷地', ratio: [16, 9], accent: '#517a99' }
+  {
+    id: 'estuary',
+    name: '潮汐河口',
+    ratio: [8, 5],
+    accent: '#39776f',
+    focus: { u: 0.08, v: 0.04, w: 0.32, h: 0.14 }
+  },
+  {
+    id: 'mesa',
+    name: '沉积台地',
+    ratio: [3, 2],
+    accent: '#ab6c4c',
+    focus: { u: 0.52, v: 0.05, w: 0.34, h: 0.14 }
+  },
+  {
+    id: 'glacier',
+    name: '冰川谷地',
+    ratio: [16, 9],
+    accent: '#517a99',
+    focus: { u: 0.3, v: 0.01, w: 0.34, h: 0.13 }
+  }
 ];
 
 const widths = [192, 384, 640, 960];

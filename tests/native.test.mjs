@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { inflateSync } from 'node:zlib';
+import { deflateSync, inflateSync } from 'node:zlib';
 import { readdir, readFile } from 'node:fs/promises';
 import { renderMap } from '../imaging/raster.mjs';
-import { encodePng } from '../imaging/png.mjs';
+import { decodePng, encodePng } from '../imaging/png.mjs';
 import { indexCatalog, rescueOrder, sourceSet, identifySource, variantUrl } from '../plan/catalog.mjs';
-import { backingSize, fitCrop } from '../plan/layout.mjs';
+import { backingSize, fitCrop, focusCrop, landingCrop } from '../plan/layout.mjs';
 import { createPlan, defaults, normalizeSettings, readQuery, settingsQuery } from '../plan/settings.mjs';
 import { editionEnvelope } from '../plan/envelope.mjs';
 import { DecodePool } from '../decode/pool.mjs';
@@ -59,6 +59,53 @@ test('PNG row predictors recover all input channels exactly', () => {
   assert.deepEqual(decoded, pixels);
 });
 
+test('PNG decoder recovers encoded plates and every row filter', () => {
+  const width = 21, height = 9;
+  const pixels = renderMap('mesa', width, height);
+  const round = decodePng(encodePng(width, height, pixels));
+  assert.equal(round.width, width);
+  assert.equal(round.height, height);
+  assert.equal(round.channels, 3);
+  assert.deepEqual(round.pixels, pixels);
+  const stride = width * 3;
+  const paeth = (a, b, c) => {
+    const p = a + b - c;
+    const pa = Math.abs(p - a), pb = Math.abs(p - b), pc = Math.abs(p - c);
+    return pa <= pb && pa <= pc ? a : pb <= pc ? b : c;
+  };
+  const raw = [];
+  for (let y = 0; y < height; y += 1) {
+    const filter = [0, 3, 4][y % 3];
+    raw.push(filter);
+    for (let x = 0; x < stride; x += 1) {
+      const current = pixels[y * stride + x];
+      const left = x >= 3 ? pixels[y * stride + x - 3] : 0;
+      const up = y ? pixels[y * stride + x - stride] : 0;
+      const corner = y && x >= 3 ? pixels[y * stride + x - stride - 3] : 0;
+      const predictor = filter === 0 ? 0 : filter === 3 ? (left + up) >> 1 : paeth(left, up, corner);
+      raw.push((current - predictor) & 255);
+    }
+  }
+  const chunk = (name, data) => {
+    const head = Buffer.alloc(8);
+    head.writeUInt32BE(data.length, 0);
+    head.write(name, 4, 4, 'ascii');
+    return Buffer.concat([head, data, Buffer.alloc(4)]);
+  };
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(width, 0);
+  header.writeUInt32BE(height, 4);
+  header[8] = 8;
+  header[9] = 2;
+  const png = Buffer.concat([
+    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+    chunk('IHDR', header),
+    chunk('IDAT', deflateSync(Buffer.from(raw))),
+    chunk('IEND', Buffer.alloc(0))
+  ]);
+  assert.deepEqual(decodePng(png).pixels, pixels);
+});
+
 test('settings URL round-trip clamps dimensions and validates modes', () => {
   const settings = normalizeSettings({ width: 1000, parallel: 0, spread: 'wrong', lead: 'mesa', line: 'shelf' });
   assert.deepEqual(settings, { width: 880, parallel: 1, spread: 'feature', lead: 'mesa', line: 'shelf' });
@@ -71,11 +118,48 @@ test('layout bounds, crop aspect and proof pixel scale agree', () => {
   const lead = plan.slots[0];
   assert.equal(lead.target, 500);
   const size = backingSize(lead, plan.density);
+  assert.deepEqual(lead.backing, size);
   const crop = fitCrop(960, 600, size.width, size.height);
   assert.equal(crop.w, 960);
   assert.ok(Math.abs(crop.w / crop.h - size.width / size.height) < 0.0001);
   assert.equal(proofGeometry(plan).cuts.length, 2);
   assert.equal(editionEnvelope(plan).slots[0].nominal.width, 640);
+});
+
+test('focus crop shifts the window to keep the marked terrain inside the frame', () => {
+  const focus = catalog.get('estuary').focus;
+  const centered = fitCrop(960, 600, 640, 272);
+  assert.ok(centered.y > focus.v * 600, 'centered banner crop cuts the focus off the top');
+  const crop = focusCrop(960, 600, 640, 272, focus);
+  assert.ok(Math.abs(crop.w / crop.h - 640 / 272) < 1e-9, 'window keeps the frame aspect');
+  assert.ok(crop.x >= 0 && crop.x + crop.w <= 960 + 1e-9);
+  assert.ok(crop.y >= 0 && crop.y + crop.h <= 600 + 1e-9);
+  assert.ok(crop.x <= focus.u * 960 + 1e-9 && crop.x + crop.w >= (focus.u + focus.w) * 960 - 1e-9);
+  assert.ok(crop.y <= focus.v * 600 + 1e-9 && crop.y + crop.h >= (focus.v + focus.h) * 600 - 1e-9);
+  const inner = { u: 0.4, v: 0.45, w: 0.2, h: 0.1 };
+  assert.deepEqual(focusCrop(960, 600, 640, 272, inner), centered, 'no move when already contained');
+  assert.equal(focusCrop(960, 600, 640, 272, { u: 0, v: 0.05, w: 0.5, h: 0.8 }), null);
+});
+
+test('landing crop refuses candidates that cannot cover the canvas at native density', () => {
+  const focus = catalog.get('estuary').focus;
+  assert.equal(landingCrop(192, 120, { width: 300, height: 128 }, focus), null);
+  const crop = landingCrop(192, 120, { width: 124, height: 80 }, focus);
+  assert.ok(crop && crop.x >= 0 && crop.x + crop.w <= 192 + 1e-9);
+  assert.ok(landingCrop(640, 400, { width: 640, height: 272 }, focus), 'exact 1:1 fit survives FP noise');
+  assert.equal(landingCrop(960, 600, { width: 124, height: 80 }, { u: 0, v: 0, w: 1, h: 0.9 }), null);
+});
+
+test('envelope finds no sufficient combination when density or focus cannot hold', () => {
+  assert.ok(editionEnvelope(plan).sufficient);
+  const dense = createPlan({ ...defaults, width: 880 }, catalog, 880, 3, 'foo');
+  assert.equal(editionEnvelope(dense).sufficient, null);
+  assert.equal(editionEnvelope(dense).slots[0].nominal, null);
+  const warped = createPlan(defaults, catalog, 400, 1.25, 'foo');
+  warped.slots[0].asset = { ...warped.slots[0].asset, focus: { u: 0, v: 0, w: 1, h: 0.95 } };
+  const envelope = editionEnvelope(warped);
+  assert.ok(envelope.slots[0].candidates.every(candidate => !candidate.keepsFocus && !candidate.usable));
+  assert.equal(envelope.sufficient, null);
 });
 
 test('responsive identity is scoped by run, slot and attempt', () => {
@@ -107,18 +191,42 @@ test('pool returns permit on rejection and discards queued cancellation', async 
 
 test('resolution skips the known failed responsive choice and commits the first decoded rescue', async () => {
   const observed = [];
-  const slot = plan.slots[0];
+  const narrow = createPlan({ ...defaults, width: 300 }, catalog, 300, 1, 'foo');
+  const slot = narrow.slots[0];
   const actual = await resolvePlate(slot, new AbortController().signal, () => {}, async (slot, variants, attempt, signal, emit) => {
     const variant = attempt === 0 ? variants[2] : variants[0];
-    const image = variant.width === 384 ? {} : null;
+    const image = variant.width === 960 ? {} : null;
     const sample = { width: variant.width, attempt, outcome: image ? 'decoded' : 'unavailable' };
     observed.push(variant.width);
     emit(sample);
     return { image, sample, variant };
   });
-  assert.deepEqual(observed, [640, 960, 384]);
-  assert.equal(actual.variant.width, 384);
+  assert.deepEqual(observed, [640, 384, 960]);
+  assert.equal(actual.variant.width, 960);
   assert.equal(actual.attempts.length, 3);
+});
+
+test('resolution never offers candidates that cannot hold the focus at canvas density', async () => {
+  const observed = [];
+  const narrow = createPlan({ ...defaults, width: 300 }, catalog, 300, 1, 'foo');
+  const actual = await resolvePlate(narrow.slots[0], new AbortController().signal, () => {}, async (slot, variants, attempt, signal, emit) => {
+    const variant = attempt === 0 ? variants[3] : variants[0];
+    observed.push(variant.width);
+    const sample = { width: variant.width, attempt, outcome: 'unavailable' };
+    emit(sample);
+    return { image: null, sample, variant };
+  });
+  assert.equal(actual.image, null);
+  assert.deepEqual(observed, [960, 384, 640]);
+  const wide = createPlan({ ...defaults, width: 880 }, catalog, 880, 3, 'foo');
+  let calls = 0;
+  const missed = await resolvePlate(wide.slots[0], new AbortController().signal, () => {}, async () => {
+    calls += 1;
+    return { image: {}, sample: {}, variant: null };
+  });
+  assert.equal(missed.image, null);
+  assert.equal(missed.attempts.length, 0);
+  assert.equal(calls, 0);
 });
 
 function receipt(slot, t) {

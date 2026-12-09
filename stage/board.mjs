@@ -1,8 +1,8 @@
-import { backingSize, fitCrop } from '../plan/layout.mjs';
+import { backingSize, landingCrop } from '../plan/layout.mjs';
 
 function makeCanvas(slot, density) {
   const canvas = document.createElement('canvas');
-  const size = backingSize(slot, density);
+  const size = slot.backing ?? backingSize(slot, density);
   canvas.width = size.width;
   canvas.height = size.height;
   canvas.style.width = slot.w + 'px';
@@ -59,7 +59,11 @@ export class PressBoard {
     const image = result.image;
     const { canvas, caption } = plane;
     const ctx = canvas.getContext('2d');
-    const crop = fitCrop(image.naturalWidth, image.naturalHeight, canvas.width, canvas.height);
+    // srcset 选中档后，image.naturalWidth 是按 sizes 折算的 CSS 固有宽（384w/300px → 300），
+    // 但 drawImage 的源矩形按位图原始像素解释。裁切与回执一律用候选目录的原始像素尺寸，
+    // 否则裁切窗口会落到错误的位图区域，重点和取色一起错位。
+    const crop = landingCrop(result.variant.width, result.variant.height, canvas, slot.asset.focus);
+    if (!crop) return null;
     ctx.drawImage(image, crop.x, crop.y, crop.w, crop.h, 0, 0, canvas.width, canvas.height);
     const receipt = {
       run: this.plan.run,
@@ -72,8 +76,8 @@ export class PressBoard {
       height: result.variant.height,
       rasterWidth: canvas.width,
       rasterHeight: canvas.height,
-      naturalWidth: image.naturalWidth,
-      naturalHeight: image.naturalHeight,
+      naturalWidth: result.variant.width,
+      naturalHeight: result.variant.height,
       crop,
       at: performance.now()
     };

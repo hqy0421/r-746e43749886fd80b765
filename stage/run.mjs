@@ -32,13 +32,13 @@ export class PrintRun {
   }
 
   #consume(slot, result) {
-    if (!result.image) {
+    const receipt = result.image ? this.board.print(slot, result) : null;
+    if (!receipt) {
       this.edition.miss(slot.key);
       this.board.markMissing(slot.key);
       this.ledger.event('missing', slot.key);
     } else {
-      const receipt = this.board.print(slot, result);
-      if (!receipt || !this.edition.commit(receipt)) {
+      if (!this.edition.commit(receipt)) {
         throw new Error('Image commit lost its slot');
       }
       this.ledger.event('printed', slot.key, receipt.path, receipt.at);

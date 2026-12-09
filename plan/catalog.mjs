@@ -21,6 +21,16 @@ function readVariant(raw, scene) {
   });
 }
 
+function readFocus(raw, scene) {
+  if (!raw || typeof raw !== 'object') throw new Error('Missing terrain focus: ' + scene);
+  const { u, v, w, h } = raw;
+  if (![u, v, w, h].every(Number.isFinite)) throw new Error('Invalid terrain focus: ' + scene);
+  if (u < 0 || v < 0 || w <= 0 || h <= 0 || u + w > 1 || v + h > 1) {
+    throw new Error('Terrain focus out of range: ' + scene);
+  }
+  return Object.freeze({ u, v, w, h });
+}
+
 export function indexCatalog(raw) {
   if (raw.format !== 1 || !Array.isArray(raw.assets)) {
     throw new TypeError('Invalid desk catalog');
@@ -40,6 +50,7 @@ export function indexCatalog(raw) {
       id: asset.id,
       name: asset.name,
       accent: asset.accent,
+      focus: readFocus(asset.focus, asset.id),
       variants: Object.freeze(variants)
     }));
   }

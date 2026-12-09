@@ -10,6 +10,11 @@ function targetLabel(target) {
   return target ? target.widths.map(width => width + 'w').join(' / ') : '无完整档';
 }
 
+function fitLabel(candidate) {
+  if (candidate.usable) return '足以覆盖';
+  return candidate.keepsFocus ? '需放大' : '重点放不进';
+}
+
 function nominalTable(envelope) {
   const rows = [];
   for (const slot of envelope.slots) {
@@ -23,7 +28,7 @@ function nominalTable(envelope) {
         backing,
         candidate.sampling.toFixed(2) + '×',
         size(candidate.wireBody),
-        candidate.coversTarget ? '足以覆盖' : '需放大'
+        fitLabel(candidate)
       ]);
     }
   }
@@ -74,7 +79,7 @@ export function envelopeComparison(plan, edition) {
     const delta = compareAgainstEnvelope(slot, entry.selected);
     return [
       slot.label,
-      slot.nominal.width + 'w',
+      slot.nominal ? slot.nominal.width + 'w' : '无可用档',
       entry.selected ? entry.selected.width + 'w' : '—',
       deltaSize(delta?.bodyDelta ?? null),
       delta ? delta.sampleRatio.toFixed(2) + '×' : '—',
